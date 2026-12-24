@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
 import { HallsModule } from '../halls/halls.module.js';
 import { ShowingsModule } from '../showings/showings.module.js';
 import {
@@ -7,15 +6,11 @@ import {
   ShowingBookingsController,
 } from './bookings.controller.js';
 import { BookingsService } from './bookings.service.js';
-import { BookingSeat } from './entities/booking-seat.entity.js';
-import { Booking } from './entities/booking.entity.js';
 
+// Bookings have no collection of their own: they live inside showing documents,
+// so this module uses the Showing model exported by ShowingsModule.
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([Booking, BookingSeat]),
-    ShowingsModule,
-    HallsModule,
-  ],
+  imports: [ShowingsModule, HallsModule],
   controllers: [BookingsController, ShowingBookingsController],
   providers: [BookingsService],
 })

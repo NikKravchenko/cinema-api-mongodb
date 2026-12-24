@@ -1,13 +1,16 @@
 // Seeds demo data: 2 films, 2 halls, 4 showings on different dates, 1 booking.
-// Idempotent: every record is looked up by its natural key first, so a rerun adds nothing.
-import 'reflect-metadata';
-import type { EntityManager } from 'typeorm';
-import { BookingSeat } from './bookings/entities/booking-seat.entity.js';
-import { Booking } from './bookings/entities/booking.entity.js';
-import { AppDataSource } from './database/data-source.js';
-import { Film } from './films/entities/film.entity.js';
-import { Hall } from './halls/entities/hall.entity.js';
-import { Showing } from './showings/entities/showing.entity.js';
+// Idempotent: records are matched by natural keys, and the booking uses the same
+// "all seats free" condition as the API, so a rerun adds nothing.
+import { existsSync } from 'node:fs';
+import mongoose, { Types } from 'mongoose';
+import { validate } from './config/env.validation.js';
+import { Film, FilmSchema } from './films/schemas/film.schema.js';
+import {
+  HALL_NAME_COLLATION,
+  Hall,
+  HallSchema,
+} from './halls/schemas/hall.schema.js';
+import { Showing, ShowingSchema } from './showings/schemas/showing.schema.js';
 
 const FILMS = [
   { title: 'Дюна: Частина друга', durationMinutes: 166, releaseYear: 2024 },
@@ -34,110 +37,119 @@ const BOOKING = {
   ],
 };
 
-async function findOrCreate<T extends object>(
-  manager: EntityManager,
-  entity: new () => T,
-  where: Partial<T>,
-  data: Partial<T>,
-): Promise<{ record: T; created: boolean }> {
-  const repo = manager.getRepository(entity);
-  const existing = await repo.findOneBy(where as never);
-  if (existing) return { record: existing, created: false };
-  return {
-    record: await repo.save(repo.create(data as never) as T),
-    created: true,
-  };
-}
+async function main(): Promise<void> {
+  if (existsSync('.env')) process.loadEnvFile('.env');
+  const env = validate(process.env);
+  await mongoose.connect(env.MONGODB_URI);
 
-async function seed(manager: EntityManager): Promise<string[]> {
+  const FilmModel = mongoose.model(Film.name, FilmSchema);
+  const HallModel = mongoose.model(Hall.name, HallSchema);
+  const ShowingModel = mongoose.model(Showing.name, ShowingSchema);
+  await Promise.all([FilmModel.init(), HallModel.init(), ShowingModel.init()]);
+
   const report: string[] = [];
 
-  const films: Film[] = [];
+  const films = [];
   for (const data of FILMS) {
-    const { record, created } = await findOrCreate(
-      manager,
-      Film,
+    const res = await FilmModel.findOneAndUpdate(
       { title: data.title, releaseYear: data.releaseYear },
-      data,
+      { $setOnInsert: data },
+      { upsert: true, returnDocument: 'after', includeResultMetadata: true },
     );
-    films.push(record);
-    if (created) report.push(`фільм "${record.title}"`);
+    films.push(res.value!);
+    if (!res.lastErrorObject?.updatedExisting)
+      report.push(`фільм "${data.title}"`);
   }
 
-  const halls: Hall[] = [];
+  const halls = [];
   for (const data of HALLS) {
-    const { record, created } = await findOrCreate(
-      manager,
-      Hall,
+    const res = await HallModel.findOneAndUpdate(
       { name: data.name },
-      data,
+      { $setOnInsert: data },
+      {
+        upsert: true,
+        returnDocument: 'after',
+        includeResultMetadata: true,
+        collation: HALL_NAME_COLLATION,
+      },
     );
-    halls.push(record);
-    if (created) report.push(`зал "${record.name}"`);
+    halls.push(res.value!);
+    if (!res.lastErrorObject?.updatedExisting)
+      report.push(`зал "${data.name}"`);
   }
 
-  const showings: Showing[] = [];
+  const showings = [];
   for (const data of SHOWINGS) {
+    const hall = halls[data.hall];
+    const seats = [];
+    for (let row = 1; row <= hall.rows; row++) {
+      for (let seat = 1; seat <= hall.seatsPerRow; seat++)
+        seats.push({ row, seat, bookingId: null });
+    }
     const startsAt = new Date(data.startsAt);
-    const hallId = halls[data.hall].id;
-    const { record, created } = await findOrCreate(
-      manager,
-      Showing,
-      { hallId, startsAt },
-      { filmId: films[data.film].id, hallId, startsAt, price: data.price },
+    const res = await ShowingModel.findOneAndUpdate(
+      { hall: hall._id, startsAt },
+      {
+        $setOnInsert: {
+          film: films[data.film]._id,
+          hall: hall._id,
+          startsAt,
+          price: data.price,
+          seats,
+          bookings: [],
+        },
+      },
+      { upsert: true, returnDocument: 'after', includeResultMetadata: true },
     );
-    showings.push(record);
-    if (created) report.push(`сеанс ${data.startsAt}`);
+    showings.push(res.value!);
+    if (!res.lastErrorObject?.updatedExisting)
+      report.push(`сеанс ${data.startsAt}`);
   }
 
   const showing = showings[BOOKING.showing];
-  const alreadyBooked = await manager.existsBy(BookingSeat, {
-    showingId: showing.id,
-    row: BOOKING.seats[0].row,
-    seat: BOOKING.seats[0].seat,
-  });
-  if (!alreadyBooked) {
-    const booking = await manager.save(
-      manager.create(Booking, {
-        showingId: showing.id,
-        totalPrice: showing.price * BOOKING.seats.length,
-      }),
-    );
-    await manager.insert(
-      BookingSeat,
-      BOOKING.seats.map((seat) => ({
-        ...seat,
-        bookingId: booking.id,
-        showingId: showing.id,
+  const bookingId = new Types.ObjectId();
+  const booked = await ShowingModel.updateOne(
+    {
+      _id: showing._id,
+      $and: BOOKING.seats.map(({ row, seat }) => ({
+        seats: { $elemMatch: { row, seat, bookingId: null } },
       })),
-    );
+    },
+    {
+      $set: { 'seats.$[s].bookingId': bookingId },
+      $push: {
+        bookings: {
+          _id: bookingId,
+          seats: BOOKING.seats,
+          totalPrice: showing.price * BOOKING.seats.length,
+          createdAt: new Date(),
+        },
+      },
+    },
+    {
+      arrayFilters: [
+        {
+          $or: BOOKING.seats.map(({ row, seat }) => ({
+            's.row': row,
+            's.seat': seat,
+          })),
+        },
+      ],
+    },
+  );
+  if (booked.matchedCount === 1)
     report.push(`бронювання ${BOOKING.seats.length} місць`);
-  }
 
-  return report;
+  console.log(
+    report.length > 0
+      ? `Додано: ${report.join(', ')}`
+      : 'Дані вже є в базі, нічого не додано',
+  );
 }
 
-async function main(): Promise<void> {
-  await AppDataSource.initialize();
-  try {
-    const pending = await AppDataSource.showMigrations();
-    if (pending) {
-      throw new Error(
-        'Є незастосовані міграції. Спочатку виконайте: npm run migration:run',
-      );
-    }
-    const report = await AppDataSource.transaction((manager) => seed(manager));
-    console.log(
-      report.length > 0
-        ? `Додано: ${report.join(', ')}`
-        : 'Дані вже є в базі, нічого не додано',
-    );
-  } finally {
-    await AppDataSource.destroy();
-  }
-}
-
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+main()
+  .catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  })
+  .finally(() => mongoose.disconnect());

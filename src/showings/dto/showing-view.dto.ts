@@ -2,7 +2,10 @@ import { ApiProperty } from '@nestjs/swagger';
 
 /** Showing as returned by the API: film and hall names instead of ids. */
 export class ShowingView {
-  @ApiProperty({ format: 'uuid' })
+  @ApiProperty({
+    example: '6789abcdef0123456789abcf',
+    description: 'ObjectId сеансу',
+  })
   id: string;
 
   @ApiProperty({ example: 'Дюна: Частина друга' })

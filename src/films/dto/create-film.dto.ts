@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsInt,
   IsNotEmpty,
@@ -11,23 +12,28 @@ import {
 
 export class CreateFilmDto {
   @ApiProperty({ example: 'Дюна: Частина друга', maxLength: 200 })
-  @IsString({ message: 'title має бути рядком' })
-  @IsNotEmpty({ message: 'title не може бути порожнім' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @MaxLength(200, { message: 'title не може бути довшим за 200 символів' })
+  @IsNotEmpty({ message: 'title не може бути порожнім' })
+  @IsString({ message: 'title має бути рядком' })
   title: string;
 
   @ApiProperty({
     example: 166,
     minimum: 1,
+    maximum: 1000,
     description: 'Тривалість у хвилинах',
   })
-  @IsInt({ message: 'durationMinutes має бути цілим числом' })
+  @Max(1000, { message: 'durationMinutes не може бути більшим за 1000' })
   @IsPositive({ message: 'durationMinutes має бути додатним числом' })
+  @IsInt({ message: 'durationMinutes має бути цілим числом' })
   durationMinutes: number;
 
   @ApiProperty({ example: 2024, minimum: 1888, maximum: 2100 })
-  @IsInt({ message: 'releaseYear має бути цілим числом' })
-  @Min(1888, { message: 'releaseYear не може бути меншим за 1888' })
   @Max(2100, { message: 'releaseYear не може бути більшим за 2100' })
+  @Min(1888, { message: 'releaseYear не може бути меншим за 1888' })
+  @IsInt({ message: 'releaseYear має бути цілим числом' })
   releaseYear: number;
 }

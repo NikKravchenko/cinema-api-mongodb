@@ -2,10 +2,16 @@ import { ApiProperty } from '@nestjs/swagger';
 import { SeatDto } from '../../common/seat.dto.js';
 
 export class BookingView {
-  @ApiProperty({ format: 'uuid' })
+  @ApiProperty({
+    example: '6789abcdef0123456789abd0',
+    description: 'ObjectId бронювання',
+  })
   id: string;
 
-  @ApiProperty({ format: 'uuid' })
+  @ApiProperty({
+    example: '6789abcdef0123456789abcf',
+    description: 'ObjectId сеансу',
+  })
   showingId: string;
 
   @ApiProperty({ type: [SeatDto] })

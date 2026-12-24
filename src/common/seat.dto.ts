@@ -3,13 +3,13 @@ import { IsInt, IsPositive } from 'class-validator';
 
 export class SeatDto {
   @ApiProperty({ example: 1, minimum: 1, description: 'Номер ряду' })
-  @IsInt({ message: 'row має бути цілим числом' })
   @IsPositive({ message: 'row має бути додатним числом' })
+  @IsInt({ message: 'row має бути цілим числом' })
   row: number;
 
   @ApiProperty({ example: 3, minimum: 1, description: 'Номер місця в ряду' })
-  @IsInt({ message: 'seat має бути цілим числом' })
   @IsPositive({ message: 'seat має бути додатним числом' })
+  @IsInt({ message: 'seat має бути цілим числом' })
   seat: number;
 }
 

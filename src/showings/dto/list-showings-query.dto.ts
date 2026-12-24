@@ -5,7 +5,7 @@ import {
   IsISO8601,
   IsInt,
   IsOptional,
-  IsUUID,
+  IsMongoId,
   Matches,
   Max,
   Min,
@@ -16,11 +16,13 @@ export type SortDirection = (typeof SORT_DIRECTIONS)[number];
 
 export class ListShowingsQueryDto {
   @ApiPropertyOptional({
-    format: 'uuid',
-    description: 'Лише сеанси цього фільму',
+    pattern: '^[0-9a-fA-F]{24}$',
+    description: 'Лише сеанси цього фільму (ObjectId)',
   })
   @IsOptional()
-  @IsUUID('all', { message: 'filmId має бути UUID' })
+  @IsMongoId({
+    message: 'filmId має бути ObjectId (24 шістнадцяткові символи)',
+  })
   filmId?: string;
 
   @ApiPropertyOptional({
@@ -28,10 +30,10 @@ export class ListShowingsQueryDto {
     description: 'Сеанси, що починаються цієї доби (YYYY-MM-DD, за UTC)',
   })
   @IsOptional()
+  @IsISO8601({ strict: true }, { message: 'date має бути існуючою датою' })
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: 'date має бути у форматі YYYY-MM-DD',
   })
-  @IsISO8601({ strict: true }, { message: 'date має бути існуючою датою' })
   date?: string;
 
   @ApiPropertyOptional({
@@ -41,8 +43,8 @@ export class ListShowingsQueryDto {
   })
   @IsOptional()
   @Type(() => Number)
-  @IsInt({ message: 'page має бути цілим числом' })
   @Min(1, { message: 'page має бути не меншим за 1' })
+  @IsInt({ message: 'page має бути цілим числом' })
   page: number = 1;
 
   @ApiPropertyOptional({
@@ -53,9 +55,9 @@ export class ListShowingsQueryDto {
   })
   @IsOptional()
   @Type(() => Number)
-  @IsInt({ message: 'limit має бути цілим числом' })
-  @Min(1, { message: 'limit має бути не меншим за 1' })
   @Max(100, { message: 'limit має бути не більшим за 100' })
+  @Min(1, { message: 'limit має бути не меншим за 1' })
+  @IsInt({ message: 'limit має бути цілим числом' })
   limit: number = 20;
 
   @ApiPropertyOptional({

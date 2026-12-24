@@ -1,9 +1,11 @@
+import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import {
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   validateSync,
@@ -11,31 +13,17 @@ import {
 
 export class EnvironmentVariables {
   @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(65535)
+  @IsInt({ message: 'PORT має бути цілим числом' })
+  @Min(1, { message: 'PORT має бути від 1 до 65535' })
+  @Max(65535, { message: 'PORT має бути від 1 до 65535' })
   PORT: number = 3000;
 
-  @IsString()
-  @IsNotEmpty()
-  DB_HOST: string;
-
-  @IsInt()
-  @Min(1)
-  @Max(65535)
-  DB_PORT: number;
-
-  @IsString()
-  @IsNotEmpty()
-  DB_USER: string;
-
-  @IsString()
-  @IsNotEmpty()
-  DB_PASSWORD: string;
-
-  @IsString()
-  @IsNotEmpty()
-  DB_NAME: string;
+  @IsString({ message: 'MONGODB_URI має бути рядком' })
+  @IsNotEmpty({ message: 'MONGODB_URI є обов’язковою змінною' })
+  @Matches(/^mongodb(\+srv)?:\/\/.+/, {
+    message: 'MONGODB_URI має починатися з mongodb:// або mongodb+srv://',
+  })
+  MONGODB_URI: string;
 }
 
 /** Validates env variables; the app refuses to start if any of them is missing or invalid. */
@@ -45,7 +33,10 @@ export function validate(
   const env = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: true,
   });
-  const errors = validateSync(env, { skipMissingProperties: false });
+  const errors = validateSync(env, {
+    skipMissingProperties: false,
+    stopAtFirstError: true,
+  });
   if (errors.length > 0) {
     const details = errors
       .map((error) => Object.values(error.constraints ?? {}).join('; '))

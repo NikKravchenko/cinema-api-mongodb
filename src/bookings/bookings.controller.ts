@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
 } from '@nestjs/common';
 import {
@@ -19,7 +18,9 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { ApiObjectIdParam } from '../common/api-object-id-param.decorator.js';
 import { ErrorResponseDto } from '../common/error-response.dto.js';
+import { ParseObjectIdPipe } from '../common/parse-object-id.pipe.js';
 import { SeatStatusDto } from '../common/seat.dto.js';
 import { BookingView } from './dto/booking-view.dto.js';
 import { BookingsService } from './bookings.service.js';
@@ -40,16 +41,17 @@ export class BookingsController {
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Скасувати бронювання (місця звільняються)' })
+  @ApiObjectIdParam('Ідентифікатор бронювання')
   @ApiNoContentResponse({ description: 'Бронювання скасовано' })
   @ApiBadRequestResponse({
     type: ErrorResponseDto,
-    description: 'id не є UUID',
+    description: 'id не є ObjectId',
   })
   @ApiNotFoundResponse({
     type: ErrorResponseDto,
     description: 'Бронювання не знайдено',
   })
-  remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
+  remove(@Param('id', ParseObjectIdPipe) id: string): Promise<void> {
     return this.bookingsService.remove(id);
   }
 }
@@ -64,26 +66,30 @@ export class ShowingBookingsController {
   @ApiOperation({
     summary: 'Схема залу для сеансу з вільними й зайнятими місцями',
   })
+  @ApiObjectIdParam('Ідентифікатор сеансу')
   @ApiOkResponse({ type: [SeatStatusDto] })
   @ApiBadRequestResponse({
     type: ErrorResponseDto,
-    description: 'id не є UUID',
+    description: 'id не є ObjectId',
   })
   @ApiNotFoundResponse({
     type: ErrorResponseDto,
     description: 'Сеанс не знайдено',
   })
-  getSeats(@Param('id', ParseUUIDPipe) id: string): Promise<SeatStatusDto[]> {
+  getSeats(
+    @Param('id', ParseObjectIdPipe) id: string,
+  ): Promise<SeatStatusDto[]> {
     return this.bookingsService.getSeatMap(id);
   }
 
   @Post('bookings')
   @ApiOperation({ summary: 'Забронювати одне або кілька місць на сеанс' })
+  @ApiObjectIdParam('Ідентифікатор сеансу')
   @ApiCreatedResponse({ type: BookingView, description: 'Бронювання створено' })
   @ApiBadRequestResponse({
     type: ErrorResponseDto,
     description:
-      'Число не ціле додатне, місце повторюється або його немає в залі',
+      'id не ObjectId; seats порожній; елемент без row/seat; число не ціле додатне; місце повторюється або його немає в залі',
   })
   @ApiNotFoundResponse({
     type: ErrorResponseDto,
@@ -95,7 +101,7 @@ export class ShowingBookingsController {
       'Хоча б одне місце вже заброньоване; жодне місце не бронюється',
   })
   create(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseObjectIdPipe) id: string,
     @Body() dto: CreateBookingDto,
   ): Promise<BookingView> {
     return this.bookingsService.create(id, dto);
@@ -103,17 +109,18 @@ export class ShowingBookingsController {
 
   @Get('bookings')
   @ApiOperation({ summary: 'Бронювання сеансу' })
+  @ApiObjectIdParam('Ідентифікатор сеансу')
   @ApiOkResponse({ type: [BookingView] })
   @ApiBadRequestResponse({
     type: ErrorResponseDto,
-    description: 'id не є UUID',
+    description: 'id не є ObjectId',
   })
   @ApiNotFoundResponse({
     type: ErrorResponseDto,
     description: 'Сеанс не знайдено',
   })
   findByShowing(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseObjectIdPipe) id: string,
   ): Promise<BookingView[]> {
     return this.bookingsService.findByShowing(id);
   }

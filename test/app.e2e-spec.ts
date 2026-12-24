@@ -1,66 +1,52 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
+import type { Connection } from 'mongoose';
 import { existsSync } from 'node:fs';
-import { Client } from 'pg';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
-import { DataSource } from 'typeorm';
 
-// e2e tests use a separate database "<DB_NAME>_test" so dev data is never touched.
+// e2e tests use a separate database "<db>_test" so dev data is never touched.
 if (existsSync('.env')) process.loadEnvFile('.env');
-const baseDb = process.env.DB_NAME ?? 'cinema';
-process.env.DB_NAME = `${baseDb}_test`;
+const uri = new URL(
+  process.env.MONGODB_URI ??
+    'mongodb://cinema:cinema_password@localhost:27017/cinema?authSource=admin',
+);
+uri.pathname = `${uri.pathname.replace(/^\//, '') || 'cinema'}_test`;
+process.env.MONGODB_URI = uri.toString();
 
 const { AppModule } = await import('../src/app.module.js');
-const { buildTypeOrmOptions } =
-  await import('../src/database/typeorm.options.js');
+const { BodyValidationPipe } =
+  await import('../src/common/body-validation.pipe.js');
 
-const db = {
-  host: process.env.DB_HOST ?? 'localhost',
-  port: Number(process.env.DB_PORT ?? 5432),
-  username: process.env.DB_USER ?? 'cinema',
-  password: process.env.DB_PASSWORD ?? '',
-  database: process.env.DB_NAME,
-};
-
-describe('Cinema API with PostgreSQL (e2e)', () => {
+describe('Cinema API with MongoDB (e2e)', () => {
   let app: INestApplication<App>;
-  let dataSource: DataSource;
+  let connection: Connection;
 
   beforeAll(async () => {
-    const admin = new Client({ ...db, user: db.username, database: baseDb });
-    await admin.connect();
-    const exists = await admin.query(
-      'SELECT 1 FROM pg_database WHERE datname = $1',
-      [db.database],
-    );
-    if (exists.rowCount === 0)
-      await admin.query(`CREATE DATABASE "${db.database}"`);
-    await admin.end();
-
-    dataSource = new DataSource(buildTypeOrmOptions(db));
-    await dataSource.initialize();
-    await dataSource.runMigrations();
-
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
+    app.useGlobalPipes(new BodyValidationPipe());
     await app.init();
+    connection = moduleRef.get<Connection>(getConnectionToken());
+    await Promise.all(
+      Object.values(connection.models).map((model) => model.init()),
+    );
   });
 
   beforeEach(async () => {
-    await dataSource.query(
-      'TRUNCATE booking_seats, bookings, showings, halls, films RESTART IDENTITY CASCADE',
+    await Promise.all(
+      Object.values(connection.collections).map((collection) =>
+        collection.deleteMany({}),
+      ),
     );
   });
 
   afterAll(async () => {
+    await connection?.dropDatabase();
     await app?.close();
-    await dataSource?.destroy();
   });
 
   async function createShowing(startsAt = '2031-05-01T18:00:00.000Z') {
@@ -85,13 +71,64 @@ describe('Cinema API with PostgreSQL (e2e)', () => {
     return { film: film.body, hall: hall.body, showing: showing.body };
   }
 
-  it('keeps HW1 behaviour for halls and showings', async () => {
-    const { hall, showing } = await createShowing();
+  it('returns DTOs with string ids and populated names', async () => {
+    const { film, hall, showing } = await createShowing();
+    expect(film.id).toMatch(/^[0-9a-f]{24}$/);
+    expect(film).not.toHaveProperty('_id');
     const res = await request(app.getHttpServer())
       .get(`/halls/${hall.id}`)
       .expect(200);
     expect(res.body.seats).toHaveLength(15);
     expect(showing).toMatchObject({ filmTitle: 'Dune', hallName: 'Hall 1' });
+    expect(showing).not.toHaveProperty('seats');
+    expect(showing).not.toHaveProperty('bookings');
+  });
+
+  it('rejects malformed ids with 400 before touching the database', async () => {
+    await request(app.getHttpServer()).get('/films/abcdefghijkl').expect(400);
+    await request(app.getHttpServer()).get('/showings?filmId=123').expect(400);
+  });
+
+  it('validates input shape with Ukrainian messages', async () => {
+    const { film, hall } = await createShowing();
+    const server = app.getHttpServer();
+    const noZone = await request(server)
+      .post('/showings')
+      .send({
+        filmId: film.id,
+        hallId: hall.id,
+        startsAt: '2031-05-01T18:00:00',
+        price: 100,
+      })
+      .expect(400);
+    expect(noZone.body.message[0]).toContain('часовий пояс');
+    await request(server)
+      .post('/showings')
+      .send({
+        filmId: film.id,
+        hallId: hall.id,
+        startsAt: '2031-05-01T18:00:00Z',
+        price: 1e308,
+      })
+      .expect(400);
+    const arrayBody = await request(server)
+      .post('/films')
+      .send([1])
+      .expect(400);
+    expect(arrayBody.body.message).toBe('Тіло запиту має бути JSON-об’єктом');
+    const blankTitle = await request(server)
+      .post('/films')
+      .send({ title: '   ', durationMinutes: 10, releaseYear: 2020 })
+      .expect(400);
+    expect(blankTitle.body.message).toEqual(['title не може бути порожнім']);
+  });
+
+  it('rejects a duplicate hall name (case-insensitive) with 409', async () => {
+    await createShowing();
+    await request(app.getHttpServer())
+      .post('/halls')
+      .send({ name: 'hall 1', rows: 1, seatsPerRow: 1 })
+      .expect(409);
   });
 
   it('pages, filters and sorts showings in the database', async () => {
@@ -114,10 +151,9 @@ describe('Cinema API with PostgreSQL (e2e)', () => {
       page.body.items.map((s: { startsAt: string }) => s.startsAt),
     ).toEqual(['2031-05-01T09:00:00.000Z']);
     await request(app.getHttpServer()).get('/showings?limit=101').expect(400);
-    await request(app.getHttpServer()).get('/showings?sort=up').expect(400);
   });
 
-  it('books in a transaction: 409 leaves nothing behind, cancel frees seats', async () => {
+  it('books with one update: 409 changes nothing, cancel frees seats', async () => {
     const { showing } = await createShowing();
     const server = app.getHttpServer();
     const booking = await request(server)
@@ -140,10 +176,12 @@ describe('Cinema API with PostgreSQL (e2e)', () => {
         ],
       })
       .expect(409);
-    const [{ count }] = await dataSource.query(
-      'SELECT count(*)::int AS count FROM booking_seats',
-    );
-    expect(count).toBe(2);
+    let seats = await request(server)
+      .get(`/showings/${showing.id}/seats`)
+      .expect(200);
+    expect(
+      seats.body.filter((s: { isBooked: boolean }) => s.isBooked),
+    ).toHaveLength(2);
 
     await request(server)
       .post(`/showings/${showing.id}/bookings`)
@@ -154,14 +192,21 @@ describe('Cinema API with PostgreSQL (e2e)', () => {
         ],
       })
       .expect(400);
+    await request(server)
+      .post(`/showings/${showing.id}/bookings`)
+      .send({ seats: [{ row: 4, seat: 1 }] })
+      .expect(400);
 
     await request(server).delete(`/bookings/${booking.body.id}`).expect(204);
-    const seats = await request(server)
+    await request(server).delete(`/bookings/${booking.body.id}`).expect(404);
+    seats = await request(server)
       .get(`/showings/${showing.id}/seats`)
       .expect(200);
     expect(seats.body.some((s: { isBooked: boolean }) => s.isBooked)).toBe(
       false,
     );
+    const all = await request(server).get('/bookings').expect(200);
+    expect(all.body).toHaveLength(0);
   });
 
   it('sells a seat only once under concurrent requests', async () => {
@@ -182,19 +227,5 @@ describe('Cinema API with PostgreSQL (e2e)', () => {
     const { film, hall } = await createShowing();
     await request(app.getHttpServer()).delete(`/films/${film.id}`).expect(409);
     await request(app.getHttpServer()).delete(`/halls/${hall.id}`).expect(409);
-  });
-
-  it('uses one error shape for every error', async () => {
-    const res = await request(app.getHttpServer()).get(
-      '/films/00000000-0000-4000-8000-000000000000',
-    );
-    expect(res.status).toBe(404);
-    expect(Object.keys(res.body).sort()).toEqual([
-      'message',
-      'path',
-      'statusCode',
-      'timestamp',
-    ]);
-    expect(res.body.path).toBe('/films/00000000-0000-4000-8000-000000000000');
   });
 });

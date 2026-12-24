@@ -1,13 +1,13 @@
-# Cinema API (PostgreSQL + TypeORM)
+# Cinema API (MongoDB + Mongoose)
 
 Серверна частина кінотеатру на NestJS: фільми, зали, розклад сеансів і бронювання місць.
-Друга версія: дані зберігаються в PostgreSQL, схема створюється міграціями TypeORM, розклад має посторінкову видачу, а бронювання виконується в транзакції.
+Третя версія: дані зберігаються в MongoDB через Mongoose. Місця й бронювання сеансу лежать усередині його документа, тому бронювання виконується однією атомарною операцією `updateOne`.
 
 ## Вимоги
 
-- Node.js 20.12 або новіший (перевірено на Node.js 24)
+- Node.js 22.12 або новіший (перевірено на Node.js 24)
 - npm
-- Docker Desktop (для PostgreSQL)
+- Docker Desktop (для MongoDB)
 
 ## Запуск з нуля
 
@@ -23,25 +23,19 @@
    cp .env.example .env
    ```
 
-3. Підняти PostgreSQL через Docker Compose (параметри бази беруться з `.env`):
+3. Підняти MongoDB через Docker Compose (користувач, пароль і порт беруться з `.env`):
 
    ```bash
    docker compose up -d
    ```
 
-4. Застосувати міграції (створюють усі таблиці з порожньої бази):
-
-   ```bash
-   npm run migration:run
-   ```
-
-5. Засіяти базу демо-даними (2 фільми, 2 зали, 4 сеанси в різні дати, 1 бронювання). Повторний запуск не створює дублікатів:
+4. Засіяти базу демо-даними (2 фільми, 2 зали, 4 сеанси в різні дати, 1 бронювання). Повторний запуск не створює дублікатів:
 
    ```bash
    npm run seed
    ```
 
-6. Запустити в режимі розробки:
+5. Запустити в режимі розробки:
 
    ```bash
    npm run start:dev
@@ -52,6 +46,8 @@
 - API: http://localhost:3000
 - Swagger: http://localhost:3000/docs
 
+Міграцій немає: колекції MongoDB створюються під час першого запису, а індекси Mongoose створює під час старту застосунку (і `seed`).
+
 ## Змінні оточення
 
 Приклад `.env` (файл `.env.example`):
@@ -59,23 +55,21 @@
 ```env
 PORT=3000
 
-DB_HOST=localhost
-DB_PORT=5432
-DB_USER=cinema
-DB_PASSWORD=cinema_password
-DB_NAME=cinema
+MONGO_USER=cinema
+MONGO_PASSWORD=cinema_password
+MONGO_PORT=27017
+
+MONGODB_URI=mongodb://cinema:cinema_password@localhost:27017/cinema?authSource=admin
 ```
 
 | Змінна | Опис | Обов'язкова |
 |---|---|---|
 | `PORT` | Порт HTTP-сервера | ні, за замовчуванням `3000` |
-| `DB_HOST` | Хост PostgreSQL | так |
-| `DB_PORT` | Порт PostgreSQL (той самий порт публікує Docker Compose) | так |
-| `DB_USER` | Користувач БД | так |
-| `DB_PASSWORD` | Пароль користувача БД | так |
-| `DB_NAME` | Назва бази | так |
+| `MONGODB_URI` | Рядок підключення до MongoDB, з ним працюють застосунок і `seed` | так |
+| `MONGO_USER`, `MONGO_PASSWORD` | Користувач, якого Docker Compose створює в MongoDB | для Docker Compose |
+| `MONGO_PORT` | Порт, який публікує Docker Compose | для Docker Compose |
 
-Змінні читає `ConfigModule` і перевіряє клас `EnvironmentVariables` з декораторами class-validator (`src/config/env.validation.ts`). Якщо змінної бракує або вона некоректна, застосунок не стартує і пише, що саме не так. Сервіси беруть значення через `ConfigService`.
+Змінні читає `ConfigModule` і перевіряє клас `EnvironmentVariables` з декораторами class-validator (`src/config/env.validation.ts`). Якщо `MONGODB_URI` немає або він не починається з `mongodb://` чи `mongodb+srv://`, застосунок не стартує і пише, що саме не так. Підключення налаштоване через `MongooseModule.forRootAsync`, який бере рядок з `ConfigService`.
 
 ## Команди
 
@@ -84,67 +78,102 @@ DB_NAME=cinema
 | `npm run start:dev` | запуск у режимі розробки |
 | `npm run build` | збірка в `dist/` |
 | `npm run start:prod` | запуск зібраної версії |
-| `npm run migration:run` | застосувати нові міграції |
-| `npm run migration:revert` | відкотити останню міграцію |
-| `npm run migration:show` | список міграцій і їхній стан |
-| `npm run migration:generate -- src/migrations/НазваЗміни` | згенерувати міграцію з різниці між сутностями і схемою |
 | `npm run seed` | засіяти демо-дані (ідемпотентно) |
-| `npm run test:e2e` | e2e-тести на окремій базі `<DB_NAME>_test` |
+| `npm run test:e2e` | e2e-тести на окремій базі `<назва бази>_test` |
 
-Команди міграцій і `seed` спочатку збирають проєкт, а потім працюють зі скомпільованим `DataSource` (`dist/database/data-source.js`).
+## Колекції
 
-## Схема бази
-
-Таблиці створює міграція `src/migrations/1798100000000-InitialSchema.ts`. Метод `down` повністю відкочує схему.
-
-| Таблиця | Колонки |
+| Колекція | Поля |
 |---|---|
-| `films` | `id uuid PK default gen_random_uuid()`, `title varchar`, `duration_minutes integer`, `release_year integer` |
-| `halls` | `id uuid PK`, `name varchar UNIQUE`, `rows integer`, `seats_per_row integer` |
-| `showings` | `id uuid PK`, `film_id uuid FK → films`, `hall_id uuid FK → halls`, `starts_at timestamptz`, `price integer` (копійки) |
-| `bookings` | `id uuid PK`, `showing_id uuid FK → showings`, `total_price integer` (копійки), `created_at timestamptz default now()` |
-| `booking_seats` | `id uuid PK`, `booking_id uuid FK → bookings ON DELETE CASCADE`, `showing_id uuid FK → showings`, `row integer`, `seat integer` |
+| `films` | `_id`, `title`, `durationMinutes`, `releaseYear` |
+| `halls` | `_id`, `name` (унікальний), `rows`, `seatsPerRow` |
+| `showings` | `_id`, `film` (ObjectId → films), `hall` (ObjectId → halls), `startsAt` (Date), `price` (копійки), `seats[]`, `bookings[]` |
 
-- Усі колонки `NOT NULL`. UUID генерує PostgreSQL через розширення `pgcrypto` (`uuidExtension: 'pgcrypto'`).
-- **Унікальний індекс `(showing_id, row, seat)`** у `booking_seats` гарантує, що одне місце на сеансі не продається двічі, навіть при паралельних запитах.
-- `showings.film_id` і `showings.hall_id` мають `ON DELETE RESTRICT`: фільм або зал із сеансами не видаляється, API відповідає 409. Каскадного видалення сеансів немає.
-- Видалення бронювання каскадом видаляє його місця з `booking_seats`, тож місця звільняються.
-- Додатково: `CHECK`-обмеження на додатні значення (тривалість, ряди, місця, ціна) та індекси на зовнішніх ключах і `starts_at`.
-- Місця залу в базі не зберігаються: схема обчислюється з `rows × seats_per_row`.
+Окремих колекцій для бронювань немає. Документ сеансу виглядає так:
 
-Сутності TypeORM лежать у папці `entities` свого модуля, зв'язки описані з обох боків, імена обмежень задані явно. Команда `migration:generate` на застосованій схемі відповідає «No changes in database schema were found», тобто сутності і міграція збігаються.
-
-## Структура
-
-```
-docker-compose.yml        PostgreSQL 16
-src/
-  main.ts                 глобальний ValidationPipe, Swagger на /docs
-  app.module.ts           ConfigModule, TypeORM, глобальний фільтр винятків
-  seed.ts                 засівання демо-даних
-  config/                 валідація змінних оточення
-  database/               DataSource для CLI, спільні налаштування TypeORM, коди помилок PG
-  migrations/             міграції схеми
-  common/                 SeatDto, фільтр винятків, формат помилки
-  films/                  фільми (entities/film.entity.ts)
-  halls/                  зали (entities/hall.entity.ts)
-  showings/               сеанси, Query Builder для розкладу (entities/showing.entity.ts)
-  bookings/               бронювання в транзакції (entities/booking.entity.ts, booking-seat.entity.ts)
-test/app.e2e-spec.ts      e2e-тести
-requests.http             запити до всіх маршрутів і всіх помилок
+```js
+{
+  _id: ObjectId("…"),
+  film: ObjectId("…"),
+  hall: ObjectId("…"),
+  startsAt: ISODate("2027-06-01T17:00:00Z"),
+  price: 15000,
+  seats: [
+    { row: 1, seat: 1, bookingId: null },
+    { row: 5, seat: 6, bookingId: ObjectId("b1…") },
+    …
+  ],
+  bookings: [
+    {
+      _id: ObjectId("b1…"),
+      seats: [{ row: 5, seat: 6 }, { row: 5, seat: 7 }],
+      totalPrice: 30000,
+      createdAt: ISODate("…")
+    }
+  ]
+}
 ```
 
-Модулі звертаються один до одного лише через експортовані сервіси. `ShowingsModule` імпортує `FilmsModule` і `HallsModule`, `BookingsModule` імпортує `ShowingsModule` і `HallsModule`. Щоб фільми й зали не залежали від сеансів, `ShowingsService` під час старту реєструє у `FilmsService` і `HallsService` перевірку «чи є сеанси».
+- Схеми описані класами з `@Schema` і `@Prop` у папці `schemas` свого модуля і підключені через `MongooseModule.forFeature`. Вкладені `ShowingSeat`, `BookedSeat` і `Booking` теж окремі класи-схеми.
+- `seats` заповнюється одразу під час створення сеансу: усі місця залу (`rows × seatsPerRow`) з `bookingId: null`. Це джерело правди про зайнятість.
+- Унікальний індекс `uniq_hall_name` на `halls.name` з collation `uk, strength: 2`: «Зал 1» і «зал 1» вважаються однією назвою. Дублікат дає 409 навіть при паралельних запитах.
+- Індекси `showings`: `{ startsAt, _id }` для розкладу, `{ film, startsAt }` для фільтра за фільмом, `{ hall }` для перевірки перед видаленням залу, `{ "bookings._id" }` для скасування бронювання.
+- Місця залу в колекції `halls` не зберігаються: схема обчислюється з `rows × seatsPerRow`.
 
-## Що змінилося порівняно з ДЗ 1
+### Чому місця й бронювання лежать у документі сеансу
 
-### GET /showings: сторінки і сортування
+MongoDB гарантує атомарність запису в межах одного документа. Якщо місця й бронювання сеансу лежать в одному документі, то перевірка «усі місця вільні», позначення місць зайнятими і додавання бронювання виконуються однією операцією `updateOne`. Не потрібні ні транзакції між колекціями, ні унікальний індекс на окремій колекції місць, ні повторні спроби.
+
+Інші причини:
+
+- Бронювання не існує без сеансу і завжди читається разом з ним: схема місць сеансу і список його бронювань читаються одним запитом за `_id`.
+- Розмір документа обмежений залом: кількість місць фіксована, а бронювань не може бути більше, ніж місць. Документ не росте без меж і далеко від ліміту MongoDB у 16 МБ.
+- Під час скасування бронювання так само одна операція звільняє місця і видаляє бронювання.
+
+Мінус: `GET /bookings` збирає бронювання з усіх сеансів через `aggregate` з `$unwind`. Для цього завдання це прийнятно, бо головний сценарій — робота з бронюваннями конкретного сеансу.
+
+## Бронювання одним updateOne
+
+`POST /showings/:id/bookings`:
+
+1. DTO перевіряє форму тіла: непорожній масив `seats`, у кожного елемента цілі додатні `row` і `seat`, місця не повторюються (400).
+2. Сервіс перевіряє, що сеанс існує (404) і всі місця є в залі (400).
+3. Одна операція `updateOne`:
+
+   ```js
+   filter: {
+     _id: showingId,
+     $and: [
+       { seats: { $elemMatch: { row: 1, seat: 3, bookingId: null } } },
+       { seats: { $elemMatch: { row: 1, seat: 4, bookingId: null } } }
+     ]
+   }
+   update: {
+     $set:  { "seats.$[s].bookingId": newBookingId },
+     $push: { bookings: { _id: newBookingId, seats, totalPrice, createdAt } }
+   }
+   arrayFilters: [{ $or: [{ "s.row": 1, "s.seat": 3 }, { "s.row": 1, "s.seat": 4 }] }]
+   ```
+
+4. Якщо `matchedCount === 0`, хоча б одне місце вже зайняте: нічого не записано, API відповідає 409. Після цього сервіс ще раз читає сеанс лише для того, щоб назвати зайняті місця в повідомленні.
+
+Перевірка і запис відбуваються в одній атомарній операції над одним документом, тому два паралельні запити на те саме місце не можуть обидва пройти. Перевірено: із 20 паралельних запитів на одне місце проходить рівно один, решта отримують 409; після 900 паралельних запитів на випадкові місця у всіх сеансах `seats` і `bookings` повністю узгоджені.
+
+`DELETE /bookings/:id` — теж один `updateOne` за `"bookings._id"`: `$pull` прибирає бронювання, `$set` з `arrayFilters` повертає його місцям `bookingId: null`. Якщо бронювання немає в жодному сеансі (`matchedCount === 0`), відповідь 404.
+
+## Ідентифікатори
+
+- Усі `id` у маршрутах мають формат ObjectId (24 шістнадцяткові символи). `ParseObjectIdPipe` (`src/common/parse-object-id.pipe.ts`) перевіряє формат до звернення до бази й повертає 400. `filmId` і `hallId` у тілі та в query перевіряє `@IsMongoId`.
+- Документи перетворюються на DTO з рядковим полем `id`: `_id` і службові поля Mongoose у відповіді не потрапляють.
+- `POST /showings` повертає сеанс без `seats` і `bookings`. Схему місць дає `GET /showings/:id/seats`, бронювання — `GET /showings/:id/bookings`.
+
+## GET /showings: фільтри, сторінки і сортування
 
 Query-параметри (усі необов'язкові):
 
 | Параметр | Значення | За замовчуванням |
 |---|---|---|
-| `filmId` | UUID фільму | |
+| `filmId` | ObjectId фільму | |
 | `date` | `YYYY-MM-DD`, сеанси, що починаються в цю добу за UTC | |
 | `page` | ціле від 1 | `1` |
 | `limit` | ціле від 1 до 100 | `20` |
@@ -156,7 +185,7 @@ Query-параметри (усі необов'язкові):
 {
   "items": [
     {
-      "id": "…",
+      "id": "6b2d…",
       "filmTitle": "Дюна: Частина друга",
       "hallName": "Зал 1",
       "startsAt": "2027-06-01T17:00:00.000Z",
@@ -169,13 +198,9 @@ Query-параметри (усі необов'язкові):
 }
 ```
 
-`total` означає кількість сеансів за фільтрами на всіх сторінках. При однаковому часі початку сеанси впорядковані за `id`. Фільтрація, сортування, `OFFSET/LIMIT` і підрахунок `total` виконуються одним запитом Query Builder до бази. Неправильні `page`, `limit`, `date`, `sort` дають 400.
+Фільтрація, сортування (`startsAt`, потім `_id`), `skip/limit` і `countDocuments` виконуються в базі. Назви фільму і залу підставляє `populate`. `seats` і `bookings` у розклад не вибираються (`select`).
 
-### POST /showings/:id/bookings: транзакція
-
-Бронювання і всі його місця записуються в одній транзакції (`DataSource.transaction`). Порушення унікального індексу `(showing_id, row, seat)` перехоплюється і перетворюється на 409 без тексту помилки бази. Якщо хоча б одне місце зайняте, у базі не лишається ні бронювання, ні жодного місця. Перед транзакцією сервіс перевіряє зайняті місця, щоб назвати їх у повідомленні. Від паралельних запитів захищає сам індекс.
-
-### Єдиний формат помилок
+## Єдиний формат помилок
 
 Глобальний фільтр винятків (`src/common/all-exceptions.filter.ts`) повертає будь-яку помилку в одній структурі:
 
@@ -183,20 +208,41 @@ Query-параметри (усі необов'язкові):
 {
   "statusCode": 409,
   "message": "Місця вже заброньовані: ряд 1 місце 4",
-  "path": "/showings/2b0c…/bookings",
+  "path": "/showings/6b2d…/bookings",
   "timestamp": "2026-12-24T10:00:00.000Z"
 }
 ```
 
-Для помилок валідації `message` містить масив повідомлень. Непередбачені помилки дають 500 з повідомленням «Внутрішня помилка сервера» без деталей. Деталі пишуться в лог сервера.
+Для помилок валідації `message` містить масив повідомлень. Помилка дубліката ключа MongoDB (11000) дає 409, помилки валідації Mongoose — 400, текст помилки бази клієнту не віддається. Непередбачені помилки дають 500 з повідомленням «Внутрішня помилка сервера», деталі пишуться в лог сервера.
 
-## Решта поведінки (як у ДЗ 1)
+## Решта поведінки
 
 - Ціни в копійках, цілими числами: 125 грн = `12500`. `totalPrice = price × кількість місць`.
-- `startsAt` приймається в будь-якому форматі ISO 8601 і має бути в майбутньому. Зберігається як `timestamptz`, у відповідях повертається в UTC.
-- Сеанс у відповіді містить `filmTitle` і `hallName` замість ідентифікаторів.
-- Назва залу унікальна без урахування регістру.
-- DTO (class-validator) перевіряють форму даних. Сервіси перевіряють доменні правила. `whitelist: true` відкидає зайві поля, `ParseUUIDPipe` перевіряє `:id`.
+- `startsAt` приймається у форматі ISO 8601 з часовим поясом (`Z` або зміщення на кшталт `+02:00`) і має бути в майбутньому. Без поясу — 400, щоб час не залежав від часового поясу сервера. Зберігається як `Date`, у відповідях повертається в UTC.
+- Фільм або зал, на який посилається хоча б один сеанс, не видаляється: 409.
+- Обмеження значень: `durationMinutes` до 1000, `price` до 10000000 копійок (100 000 грн), `rows` і `seatsPerRow` до 100, до 100 місць в одному бронюванні.
+- DTO (class-validator) перевіряють форму даних, сервіси — доменні правила. `whitelist: true` відкидає зайві поля, `stopAtFirstError: true` дає одне повідомлення на кожне неправильне поле.
+- Стандартні англійські повідомлення фреймворку (неіснуючий маршрут, некоректний JSON, завелике тіло запиту) фільтр замінює українськими.
+
+## Структура
+
+```
+docker-compose.yml        MongoDB 7
+src/
+  main.ts                 глобальний ValidationPipe, Swagger на /docs
+  app.module.ts           ConfigModule, MongooseModule.forRootAsync, глобальний фільтр винятків
+  seed.ts                 засівання демо-даних
+  config/                 валідація змінних оточення
+  common/                 ParseObjectIdPipe, SeatDto, фільтр винятків, формат помилки
+  films/                  фільми (schemas/film.schema.ts)
+  halls/                  зали (schemas/hall.schema.ts)
+  showings/               сеанси з вкладеними місцями й бронюваннями (schemas/showing.schema.ts)
+  bookings/               бронювання: працює з моделлю Showing, власної колекції немає
+test/app.e2e-spec.ts      e2e-тести
+requests.http             запити до всіх маршрутів і всіх помилок
+```
+
+Модулі звертаються один до одного лише через експортовані сервіси й моделі. `ShowingsModule` імпортує `FilmsModule` і `HallsModule` та експортує модель `Showing`, яку використовує `BookingsModule`. Щоб фільми й зали не залежали від сеансів, `ShowingsService` під час старту реєструє у `FilmsService` і `HallsService` перевірку «чи є сеанси».
 
 ## Маршрути
 

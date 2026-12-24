@@ -3,17 +3,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { isDuplicateKeyError } from '../common/mongo-errors.js';
 import { SeatDto } from '../common/seat.dto.js';
-import {
-  PG_FOREIGN_KEY_VIOLATION,
-  PG_UNIQUE_VIOLATION,
-  pgError,
-} from '../database/pg-errors.js';
 import { CreateHallDto } from './dto/create-hall.dto.js';
 import { HallWithSeatsDto } from './dto/hall-with-seats.dto.js';
-import { Hall } from './entities/hall.entity.js';
+import { HallDto } from './dto/hall.dto.js';
+import { Hall } from './schemas/hall.schema.js';
 
 type UsageChecker = (hallId: string) => Promise<boolean>;
 
@@ -22,49 +19,40 @@ export class HallsService {
   // Showings register here to block deleting a hall they reference.
   private readonly usageCheckers: UsageChecker[] = [];
 
-  constructor(
-    @InjectRepository(Hall) private readonly halls: Repository<Hall>,
-  ) {}
+  constructor(@InjectModel(Hall.name) private readonly halls: Model<Hall>) {}
 
   registerUsageChecker(checker: UsageChecker): void {
     this.usageCheckers.push(checker);
   }
 
-  async create(dto: CreateHallDto): Promise<Hall> {
-    const conflict = new ConflictException(
-      `Зал з назвою "${dto.name}" вже існує`,
-    );
-    const taken = await this.halls
-      .createQueryBuilder('hall')
-      .where('LOWER(hall.name) = LOWER(:name)', { name: dto.name })
-      .getExists();
-    if (taken) throw conflict;
-
+  async create(dto: CreateHallDto): Promise<HallDto> {
     try {
-      return await this.halls.save(
-        this.halls.create({
-          name: dto.name,
-          rows: dto.rows,
-          seatsPerRow: dto.seatsPerRow,
-        }),
-      );
+      const hall = await this.halls.create({
+        name: dto.name,
+        rows: dto.rows,
+        seatsPerRow: dto.seatsPerRow,
+      });
+      return HallDto.from(hall);
     } catch (error) {
-      // Concurrent insert with the same name hits the UNIQUE constraint.
-      if (pgError(error)?.code === PG_UNIQUE_VIOLATION) throw conflict;
+      // The unique index on name (case-insensitive) rejects duplicates, even concurrent ones.
+      if (isDuplicateKeyError(error)) {
+        throw new ConflictException(`Зал з назвою "${dto.name}" вже існує`);
+      }
       throw error;
     }
   }
 
-  findAll(): Promise<Hall[]> {
-    return this.halls.find({ order: { name: 'ASC' } });
+  async findAll(): Promise<HallDto[]> {
+    const halls = await this.halls.find().sort({ name: 1, _id: 1 }).exec();
+    return halls.map((hall) => HallDto.from(hall));
   }
 
-  async findOne(id: string): Promise<Hall> {
-    const hall = await this.halls.findOneBy({ id });
+  async findOne(id: string): Promise<HallDto> {
+    const hall = await this.halls.findById(id).exec();
     if (!hall) {
       throw new NotFoundException(`Зал з id ${id} не знайдено`);
     }
-    return hall;
+    return HallDto.from(hall);
   }
 
   async findOneWithSeats(id: string): Promise<HallWithSeatsDto> {
@@ -73,12 +61,13 @@ export class HallsService {
   }
 
   /** Returns the hall or null; used by other modules for their own error handling. */
-  findById(id: string): Promise<Hall | null> {
-    return this.halls.findOneBy({ id });
+  async findById(id: string): Promise<HallDto | null> {
+    const hall = await this.halls.findById(id).exec();
+    return hall ? HallDto.from(hall) : null;
   }
 
-  /** All seats of the hall: row 1..rows, seat 1..seatsPerRow. Seats are not stored in the DB. */
-  getSeats(hall: Hall): SeatDto[] {
+  /** All seats of the hall: row 1..rows, seat 1..seatsPerRow. */
+  getSeats(hall: Pick<Hall, 'rows' | 'seatsPerRow'>): SeatDto[] {
     const seats: SeatDto[] = [];
     for (let row = 1; row <= hall.rows; row++) {
       for (let seat = 1; seat <= hall.seatsPerRow; seat++) {
@@ -88,23 +77,22 @@ export class HallsService {
     return seats;
   }
 
-  hasSeat(hall: Hall, { row, seat }: SeatDto): boolean {
+  hasSeat(
+    hall: Pick<Hall, 'rows' | 'seatsPerRow'>,
+    { row, seat }: SeatDto,
+  ): boolean {
     return row <= hall.rows && seat <= hall.seatsPerRow;
   }
 
   async remove(id: string): Promise<void> {
     await this.findOne(id);
-    const conflict = new ConflictException(
-      `Зал з id ${id} не можна видалити: на нього посилаються сеанси`,
-    );
     for (const isUsed of this.usageCheckers) {
-      if (await isUsed(id)) throw conflict;
+      if (await isUsed(id)) {
+        throw new ConflictException(
+          `Зал з id ${id} не можна видалити: на нього посилаються сеанси`,
+        );
+      }
     }
-    try {
-      await this.halls.delete({ id });
-    } catch (error) {
-      if (pgError(error)?.code === PG_FOREIGN_KEY_VIOLATION) throw conflict;
-      throw error;
-    }
+    await this.halls.deleteOne({ _id: id }).exec();
   }
 }

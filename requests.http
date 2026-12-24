@@ -5,7 +5,7 @@
 # Формат будь-якої помилки: { statusCode, message, path, timestamp }.
 
 @baseUrl = http://localhost:3000
-@missingId = 00000000-0000-4000-8000-000000000000
+@missingId = aaaaaaaaaaaaaaaaaaaaaaaa
 # Дата сеансу в майбутньому; фільтр date нижче використовує ту саму добу (UTC)
 @day = 2030-06-15
 @startsAt = {{day}}T18:30:00.000Z
@@ -55,8 +55,8 @@ GET {{baseUrl}}/films/{{filmId}}
 ### Помилка: фільму не існує -> 404
 GET {{baseUrl}}/films/{{missingId}}
 
-### Помилка: id не UUID -> 400
-GET {{baseUrl}}/films/not-a-uuid
+### Помилка: id не ObjectId -> 400
+GET {{baseUrl}}/films/not-an-object-id
 
 ### Оновити частину полів -> 200
 PATCH {{baseUrl}}/films/{{filmId}}
@@ -72,6 +72,14 @@ Content-Type: application/json
 
 {
   "releaseYear": "2024"
+}
+
+### Помилка: оновлення, id не ObjectId -> 400
+PATCH {{baseUrl}}/films/not-an-object-id
+Content-Type: application/json
+
+{
+  "releaseYear": 2021
 }
 
 ### Помилка: оновлення неіснуючого фільму -> 404
@@ -98,6 +106,15 @@ Content-Type: application/json
 
 ###
 @hallId = {{createHall.response.body.$.id}}
+
+### Помилка: відсутнє поле name -> 400
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "rows": 3,
+  "seatsPerRow": 5
+}
 
 ### Помилка: зал з такою назвою вже існує -> 409
 POST {{baseUrl}}/halls
@@ -129,6 +146,9 @@ GET {{baseUrl}}/halls/{{hallId}}
 GET {{baseUrl}}/halls/{{missingId}}
 
 
+### Помилка: id залу не ObjectId -> 400
+GET {{baseUrl}}/halls/not-an-object-id
+
 ### ===================== СЕАНСИ =====================
 
 ### Поставити сеанс -> 201
@@ -152,6 +172,17 @@ Content-Type: application/json
 
 {
   "filmId": "{{missingId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "{{startsAt}}",
+  "price": 12500
+}
+
+### Помилка: filmId не ObjectId -> 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "123",
   "hallId": "{{hallId}}",
   "startsAt": "{{startsAt}}",
   "price": 12500
@@ -187,6 +218,17 @@ Content-Type: application/json
   "filmId": "{{filmId}}",
   "hallId": "{{hallId}}",
   "startsAt": "2020-01-01T10:00:00Z",
+  "price": 12500
+}
+
+### Помилка: startsAt без часового поясу -> 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "2030-06-15T18:30:00",
   "price": 12500
 }
 
@@ -250,6 +292,9 @@ GET {{baseUrl}}/showings?filmId={{filmId}}&date={{day}}&page=1&limit=10&sort=asc
 ### Помилка: date не у форматі YYYY-MM-DD -> 400
 GET {{baseUrl}}/showings?date=15-06-2030
 
+### Помилка: filmId у фільтрі не ObjectId -> 400
+GET {{baseUrl}}/showings?filmId=123
+
 ### Помилка: page менше 1 -> 400
 GET {{baseUrl}}/showings?page=0
 
@@ -271,6 +316,9 @@ GET {{baseUrl}}/showings/{{showingId}}
 ### Помилка: сеансу не існує -> 404
 GET {{baseUrl}}/showings/{{missingId}}
 
+### Помилка: id сеансу не ObjectId -> 400
+GET {{baseUrl}}/showings/not-an-object-id
+
 ### Схема місць сеансу (усі вільні) -> 200
 GET {{baseUrl}}/showings/{{showingId}}/seats
 
@@ -278,9 +326,12 @@ GET {{baseUrl}}/showings/{{showingId}}/seats
 GET {{baseUrl}}/showings/{{missingId}}/seats
 
 
+### Помилка: схема місць, id сеансу не ObjectId -> 400
+GET {{baseUrl}}/showings/not-an-object-id/seats
+
 ### ===================== БРОНЮВАННЯ =====================
 
-### Усі бронювання (порожньо) -> 200
+### Усі бронювання (зібрані з усіх сеансів) -> 200
 GET {{baseUrl}}/bookings
 
 ### Забронювати два місця -> 201, totalPrice = 25000
@@ -298,7 +349,7 @@ Content-Type: application/json
 ###
 @bookingId = {{createBooking.response.body.$.id}}
 
-### Помилка: місце 1-4 вже зайняте -> 409 (транзакція: місце 2-1 теж не бронюється)
+### Помилка: місце 1-4 вже зайняте -> 409 (один updateOne: місце 2-1 теж не бронюється)
 POST {{baseUrl}}/showings/{{showingId}}/bookings
 Content-Type: application/json
 
@@ -344,6 +395,22 @@ Content-Type: application/json
   "seats": [{ "row": 0, "seat": 1.5 }]
 }
 
+### Помилка: елемент seats без поля seat -> 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 1 }]
+}
+
+### Помилка: id сеансу не ObjectId -> 400
+POST {{baseUrl}}/showings/not-an-object-id/bookings
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 1, "seat": 1 }]
+}
+
 ### Помилка: порожній масив seats -> 400
 POST {{baseUrl}}/showings/{{showingId}}/bookings
 Content-Type: application/json
@@ -366,6 +433,9 @@ GET {{baseUrl}}/showings/{{showingId}}/bookings
 ### Помилка: бронювання неіснуючого сеансу -> 404
 GET {{baseUrl}}/showings/{{missingId}}/bookings
 
+### Помилка: бронювання сеансу, id не ObjectId -> 400
+GET {{baseUrl}}/showings/not-an-object-id/bookings
+
 ### Схема місць: 1-3 і 1-4 зайняті -> 200
 GET {{baseUrl}}/showings/{{showingId}}/seats
 
@@ -381,8 +451,11 @@ DELETE {{baseUrl}}/films/{{filmId}}
 ### Помилка: на зал посилається сеанс -> 409
 DELETE {{baseUrl}}/halls/{{hallId}}
 
-### Скасувати бронювання (місця видаляються каскадом) -> 204
+### Скасувати бронювання (місця звільняються тим самим updateOne) -> 204
 DELETE {{baseUrl}}/bookings/{{bookingId}}
+
+### Помилка: id бронювання не ObjectId -> 400
+DELETE {{baseUrl}}/bookings/not-an-object-id
 
 ### Помилка: бронювання вже немає -> 404
 DELETE {{baseUrl}}/bookings/{{bookingId}}
@@ -404,6 +477,9 @@ Content-Type: application/json
 ### Видалити фільм без сеансів -> 204
 DELETE {{baseUrl}}/films/{{freeFilm.response.body.$.id}}
 
+### Помилка: видалення фільму, id не ObjectId -> 400
+DELETE {{baseUrl}}/films/not-an-object-id
+
 ### Помилка: видалення неіснуючого фільму -> 404
 DELETE {{baseUrl}}/films/{{missingId}}
 
@@ -420,6 +496,9 @@ Content-Type: application/json
 
 ### Видалити зал без сеансів -> 204
 DELETE {{baseUrl}}/halls/{{freeHall.response.body.$.id}}
+
+### Помилка: видалення залу, id не ObjectId -> 400
+DELETE {{baseUrl}}/halls/not-an-object-id
 
 ### Помилка: видалення неіснуючого залу -> 404
 DELETE {{baseUrl}}/halls/{{missingId}}
