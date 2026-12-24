@@ -1,0 +1,425 @@
+# Cinema API — перевірка всіх маршрутів і помилок.
+# Формат: розширення REST Client для VS Code (humao.rest-client).
+# Запускайте запити згори вниз: id з відповідей підставляються в наступні запити через змінні.
+# Назви залів отримують випадковий суфікс, тому файл можна проганяти повторно на тій самій базі.
+# Формат будь-якої помилки: { statusCode, message, path, timestamp }.
+
+@baseUrl = http://localhost:3000
+@missingId = 00000000-0000-4000-8000-000000000000
+# Дата сеансу в майбутньому; фільтр date нижче використовує ту саму добу (UTC)
+@day = 2030-06-15
+@startsAt = {{day}}T18:30:00.000Z
+
+
+### ===================== ФІЛЬМИ =====================
+
+### Створити фільм -> 201
+# @name createFilm
+POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "title": "Дюна: Частина друга",
+  "durationMinutes": 166,
+  "releaseYear": 2024
+}
+
+###
+@filmId = {{createFilm.response.body.$.id}}
+
+### Помилка: відсутнє поле title -> 400
+POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "durationMinutes": 166,
+  "releaseYear": 2024
+}
+
+### Помилка: неправильний тип durationMinutes -> 400
+POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "title": "Тіні забутих предків",
+  "durationMinutes": "97",
+  "releaseYear": 1965
+}
+
+### Список фільмів -> 200
+GET {{baseUrl}}/films
+
+### Фільм за id -> 200
+GET {{baseUrl}}/films/{{filmId}}
+
+### Помилка: фільму не існує -> 404
+GET {{baseUrl}}/films/{{missingId}}
+
+### Помилка: id не UUID -> 400
+GET {{baseUrl}}/films/not-a-uuid
+
+### Оновити частину полів -> 200
+PATCH {{baseUrl}}/films/{{filmId}}
+Content-Type: application/json
+
+{
+  "title": "Дюна. Частина друга"
+}
+
+### Помилка: неправильний тип при оновленні -> 400
+PATCH {{baseUrl}}/films/{{filmId}}
+Content-Type: application/json
+
+{
+  "releaseYear": "2024"
+}
+
+### Помилка: оновлення неіснуючого фільму -> 404
+PATCH {{baseUrl}}/films/{{missingId}}
+Content-Type: application/json
+
+{
+  "title": "Нічого"
+}
+
+
+### ===================== ЗАЛИ =====================
+
+### Створити зал 3 x 5 -> 201
+# @name createHall
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Зал IMAX {{$randomInt 1000 9999}}",
+  "rows": 3,
+  "seatsPerRow": 5
+}
+
+###
+@hallId = {{createHall.response.body.$.id}}
+
+### Помилка: зал з такою назвою вже існує -> 409
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "{{createHall.response.body.$.name}}",
+  "rows": 2,
+  "seatsPerRow": 4
+}
+
+### Помилка: rows не ціле додатне -> 400
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Зал без рядів",
+  "rows": 0,
+  "seatsPerRow": 4
+}
+
+### Список залів -> 200
+GET {{baseUrl}}/halls
+
+### Зал за id зі схемою місць (15 елементів) -> 200
+GET {{baseUrl}}/halls/{{hallId}}
+
+### Помилка: залу не існує -> 404
+GET {{baseUrl}}/halls/{{missingId}}
+
+
+### ===================== СЕАНСИ =====================
+
+### Поставити сеанс -> 201
+# @name createShowing
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "{{startsAt}}",
+  "price": 12500
+}
+
+###
+@showingId = {{createShowing.response.body.$.id}}
+
+### Помилка: фільму не існує -> 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{missingId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "{{startsAt}}",
+  "price": 12500
+}
+
+### Помилка: залу не існує -> 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{missingId}}",
+  "startsAt": "{{startsAt}}",
+  "price": 12500
+}
+
+### Помилка: startsAt не ISO 8601 -> 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "15.06.2030 18:30",
+  "price": 12500
+}
+
+### Помилка: startsAt у минулому -> 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "2020-01-01T10:00:00Z",
+  "price": 12500
+}
+
+### Помилка: price не ціле додатне -> 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "{{startsAt}}",
+  "price": 125.5
+}
+
+### Другий сеанс того ж фільму в ту саму добу, раніше першого -> 201
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "{{day}}T12:00:00.000Z",
+  "price": 9000
+}
+
+### Третій сеанс фільму, наступна доба -> 201
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "2030-06-16T10:00:00.000Z",
+  "price": 9000
+}
+
+### Розклад без параметрів: { items, total, page: 1, limit: 20 } -> 200
+GET {{baseUrl}}/showings
+
+### Розклад за фільмом -> 200
+GET {{baseUrl}}/showings?filmId={{filmId}}
+
+### Розклад за добою -> 200
+GET {{baseUrl}}/showings?date={{day}}
+
+### Розклад за фільмом і добою -> 200
+GET {{baseUrl}}/showings?filmId={{filmId}}&date={{day}}
+
+### Сторінки: перша сторінка по 2 сеанси -> 200
+GET {{baseUrl}}/showings?filmId={{filmId}}&page=1&limit=2
+
+### Сторінки: друга сторінка по 2 сеанси -> 200
+GET {{baseUrl}}/showings?filmId={{filmId}}&page=2&limit=2
+
+### Сортування за спаданням часу початку -> 200
+GET {{baseUrl}}/showings?filmId={{filmId}}&sort=desc
+
+### Усі параметри разом -> 200
+GET {{baseUrl}}/showings?filmId={{filmId}}&date={{day}}&page=1&limit=10&sort=asc
+
+### Помилка: date не у форматі YYYY-MM-DD -> 400
+GET {{baseUrl}}/showings?date=15-06-2030
+
+### Помилка: page менше 1 -> 400
+GET {{baseUrl}}/showings?page=0
+
+### Помилка: page не ціле -> 400
+GET {{baseUrl}}/showings?page=1.5
+
+### Помилка: limit більше 100 -> 400
+GET {{baseUrl}}/showings?limit=101
+
+### Помилка: limit менше 1 -> 400
+GET {{baseUrl}}/showings?limit=0
+
+### Помилка: sort не asc/desc -> 400
+GET {{baseUrl}}/showings?sort=newest
+
+### Сеанс за id -> 200
+GET {{baseUrl}}/showings/{{showingId}}
+
+### Помилка: сеансу не існує -> 404
+GET {{baseUrl}}/showings/{{missingId}}
+
+### Схема місць сеансу (усі вільні) -> 200
+GET {{baseUrl}}/showings/{{showingId}}/seats
+
+### Помилка: схема місць неіснуючого сеансу -> 404
+GET {{baseUrl}}/showings/{{missingId}}/seats
+
+
+### ===================== БРОНЮВАННЯ =====================
+
+### Усі бронювання (порожньо) -> 200
+GET {{baseUrl}}/bookings
+
+### Забронювати два місця -> 201, totalPrice = 25000
+# @name createBooking
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    { "row": 1, "seat": 3 },
+    { "row": 1, "seat": 4 }
+  ]
+}
+
+###
+@bookingId = {{createBooking.response.body.$.id}}
+
+### Помилка: місце 1-4 вже зайняте -> 409 (транзакція: місце 2-1 теж не бронюється)
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    { "row": 2, "seat": 1 },
+    { "row": 1, "seat": 4 }
+  ]
+}
+
+### Помилка: місце повторюється в масиві -> 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    { "row": 2, "seat": 2 },
+    { "row": 2, "seat": 2 }
+  ]
+}
+
+### Помилка: ряду немає в залі (ряд > rows) -> 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 4, "seat": 1 }]
+}
+
+### Помилка: місця немає в ряду (місце > seatsPerRow) -> 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 1, "seat": 6 }]
+}
+
+### Помилка: число не ціле додатне -> 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 0, "seat": 1.5 }]
+}
+
+### Помилка: порожній масив seats -> 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": []
+}
+
+### Помилка: бронювання на неіснуючий сеанс -> 404
+POST {{baseUrl}}/showings/{{missingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [{ "row": 1, "seat": 1 }]
+}
+
+### Бронювання сеансу -> 200
+GET {{baseUrl}}/showings/{{showingId}}/bookings
+
+### Помилка: бронювання неіснуючого сеансу -> 404
+GET {{baseUrl}}/showings/{{missingId}}/bookings
+
+### Схема місць: 1-3 і 1-4 зайняті -> 200
+GET {{baseUrl}}/showings/{{showingId}}/seats
+
+### Усі бронювання -> 200
+GET {{baseUrl}}/bookings
+
+
+### ===================== ВИДАЛЕННЯ =====================
+
+### Помилка: на фільм посилається сеанс -> 409
+DELETE {{baseUrl}}/films/{{filmId}}
+
+### Помилка: на зал посилається сеанс -> 409
+DELETE {{baseUrl}}/halls/{{hallId}}
+
+### Скасувати бронювання (місця видаляються каскадом) -> 204
+DELETE {{baseUrl}}/bookings/{{bookingId}}
+
+### Помилка: бронювання вже немає -> 404
+DELETE {{baseUrl}}/bookings/{{bookingId}}
+
+### Схема місць після скасування: усі вільні -> 200
+GET {{baseUrl}}/showings/{{showingId}}/seats
+
+### Фільм без сеансів (для видалення) -> 201
+# @name freeFilm
+POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "title": "Кіборги",
+  "durationMinutes": 117,
+  "releaseYear": 2017
+}
+
+### Видалити фільм без сеансів -> 204
+DELETE {{baseUrl}}/films/{{freeFilm.response.body.$.id}}
+
+### Помилка: видалення неіснуючого фільму -> 404
+DELETE {{baseUrl}}/films/{{missingId}}
+
+### Зал без сеансів (для видалення) -> 201
+# @name freeHall
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Тимчасовий зал {{$randomInt 1000 9999}}",
+  "rows": 2,
+  "seatsPerRow": 3
+}
+
+### Видалити зал без сеансів -> 204
+DELETE {{baseUrl}}/halls/{{freeHall.response.body.$.id}}
+
+### Помилка: видалення неіснуючого залу -> 404
+DELETE {{baseUrl}}/halls/{{missingId}}
